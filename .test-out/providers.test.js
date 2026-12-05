@@ -9,6 +9,8 @@ var GeminiHttpError = class extends Error {
     this.status = status;
     this.detail = detail;
   }
+  status;
+  detail;
 };
 var summarizeDetail = (detail) => {
   try {
