@@ -258,6 +258,64 @@ export function isUsableRecipe(r: Partial<Recipe> | null | undefined): r is Part
   return items.length >= 2 && !looksLikeBlockedPage(`${r.title || ''}`) && (steps.length >= 1 || items.length >= 4);
 }
 
+/** Pull a schema.org Recipe object (as JSON text) out of Next.js streamed page data, if the page has one. */
+export function extractStreamedRecipeJson(html: string): string | null {
+  if (!html.includes('__next_f')) return null;
+  let flight = '';
+  const pushRegex = /self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = pushRegex.exec(html)) !== null) {
+    try { flight += JSON.parse(m[1]); } catch { /* skip a chunk we can't read */ }
+  }
+  const start = flight.search(/\{"@context":"https:\/\/schema\.org","@type":"Recipe"/);
+  if (start < 0) return null;
+  // walk to the matching closing brace, skipping braces inside strings
+  let depth = 0, inStr = false;
+  for (let i = start; i < flight.length; i++) {
+    const c = flight[i];
+    if (inStr) {
+      if (c === '\\') i++;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return flight.slice(start, i + 1);
+  }
+  return null;
+}
+
+/** picnic.app/<lang>/go/<code>: a share link from the Picnic app. */
+export function isPicnicShareLink(url: string): boolean {
+  try {
+    const u = new URL(url.trim());
+    return /^(www\.)?picnic\.app$/i.test(u.hostname) && /^\/[a-z]{2}(-[a-z]{2})?\/go\/[^/]+/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** Open Graph title and image of a page (null when it has no usable title). */
+export function parseOpenGraph(html: string): { title: string; image?: string } | null {
+  const og = (prop: string): string | undefined => {
+    for (const tag of html.match(/<meta\b[^>]*>/gi) || []) {
+      if (new RegExp(`(?:property|name)=["']${prop}["']`, 'i').test(tag)) {
+        const c = tag.match(/content=("([^"]*)"|'([^']*)')/i);
+        if (c) return decodeHtmlEntities(c[2] ?? c[3] ?? '').trim();
+      }
+    }
+    return undefined;
+  };
+  const title = (og('og:title') || '').replace(/\s*\|\s*(Koken Met Picnic|Picnic[^|]*)$/i, '').trim();
+  if (!title || /^deeplink$/i.test(title)) return null;
+  return { title, image: og('og:image') || undefined };
+}
+
+export const PICNIC_APP_ONLY_MESSAGE =
+  'Picnic only shares this recipe inside the app. Open it there, copy the text, and paste it here (the "Paste HTML / Text" tab).';
+
+export function picnicOpenGraphOnlyMessage(title: string): string {
+  return `Picnic only shared the title ("${title}") and picture of this recipe, not the ingredients and steps. Open it in the Picnic app, copy the text, and paste it in the "Paste HTML / Text" tab. Nothing was saved.`;
+}
+
 export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string): Partial<Recipe> | null {
   try {
     // Unwrap JSON wrapper if proxy returned { contents: "<html>..." }
@@ -275,8 +333,14 @@ export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string
     const ldScriptRegex = /<script[^>]*type=["']?application\/ld\+json["']?[^>]*>([\s\S]*?)<\/script>/gi;
     let match: RegExpExecArray | null;
 
-    while ((match = ldScriptRegex.exec(htmlContent)) !== null) {
-      let jsonStr = match[1].trim();
+    const ldBlocks: string[] = [];
+    while ((match = ldScriptRegex.exec(htmlContent)) !== null) ldBlocks.push(match[1]);
+    // Next.js sites (Picnic) stream the JSON-LD inside self.__next_f.push([1,"..."]) instead of a script tag
+    const streamed = extractStreamedRecipeJson(htmlContent);
+    if (streamed) ldBlocks.push(streamed);
+
+    for (const block of ldBlocks) {
+      let jsonStr = block.trim();
       try {
         // Sanitize control characters that break JSON.parse
         jsonStr = jsonStr.replace(/[\u0000-\u001F]+/g, ' ');
@@ -314,8 +378,10 @@ export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string
             if (yMatch) servings = parseInt(yMatch[0], 10);
           }
 
-          const prepTime = parseIsoDuration(recipeObj.prepTime) || 15;
-          const cookTime = parseIsoDuration(recipeObj.cookTime) || 20;
+          let prepTime = parseIsoDuration(recipeObj.prepTime) || 15;
+          let cookTime = parseIsoDuration(recipeObj.cookTime) || 20;
+          const totalTime = parseIsoDuration(recipeObj.totalTime);
+          if (totalTime && !recipeObj.prepTime && !recipeObj.cookTime) { prepTime = 0; cookTime = totalTime; }
 
           let image = 'https://images.unsplash.com/photo-1513104890138-7c749659a591?auto=format&fit=crop&w=1000&q=80';
           if (recipeObj.image) {
@@ -625,6 +691,8 @@ export async function parseUrlToRecipe(
   url: string,
   onStep?: (step: string) => void
 ): Promise<UrlParseResult> {
+  if (isPicnicShareLink(url)) return parsePicnicLink(url, onStep);
+
   let blocked = false; // a bot-protection page came back instead of the recipe
 
   // 1) Jina, raw HTML: use the site's structured recipe data (JSON-LD).
@@ -706,4 +774,32 @@ export async function fetchPageText(url: string): Promise<{ text: string; method
 
   if (blocked) throw new Error(BLOCKED_SITE_MESSAGE);
   throw new Error('Could not fetch the page. Paste its text instead.');
+}
+
+// Picnic share links redirect (within Picnic's own hosts) to a public recipe page that carries schema.org
+// data. Only what the link returns openly is used: no login, no private app API. If the page is only the
+// "open this in the app" page, or has just Open Graph tags, nothing is saved and the user is told to paste the text.
+async function parsePicnicLink(url: string, onStep?: (step: string) => void): Promise<UrlParseResult> {
+  let og: { title: string; image?: string } | null = null;
+  const attempts: Array<{ name: string; get: () => Promise<string> }> = [
+    {
+      name: 'Jina reader (Picnic recipe data)',
+      get: async () => {
+        const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'X-Return-Format': 'html' } });
+        return res.ok ? await res.text() : '';
+      },
+    },
+    ...HTML_PROXIES.map((p) => ({ name: `Proxy: ${p.name}`, get: () => p.fetch(url) })),
+  ];
+  for (const attempt of attempts) {
+    onStep?.(attempt.name);
+    try {
+      const html = await attempt.get();
+      if (!html) continue;
+      const parsed = parseHtmlContentToRecipe(html, url);
+      if (isUsableRecipe(parsed) && parsed.title !== 'Imported Recipe') return { recipe: parsed, method: attempt.name };
+      og = og || parseOpenGraph(html);
+    } catch (_) { /* try next */ }
+  }
+  throw new Error(og ? picnicOpenGraphOnlyMessage(og.title) : PICNIC_APP_ONLY_MESSAGE);
 }
