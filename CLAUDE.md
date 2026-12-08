@@ -23,6 +23,9 @@ Feast is a personal recipe, meal-planning and shopping-list app (installable web
   - Rebuild (`npm run build`) after front-end changes; the Worker serves `dist/`.
 - Benchmarks (`npm run bench*`) call real AI providers with real keys. Do not run them.
 
+## Picnic share links
+`picnic.app/<lang>/go/<code>` links are recognised in `src/services/recipeParserService.ts` (`isPicnicShareLink`, `parsePicnicLink`). The link redirects (via Picnic's own hosts) to a public recipe page whose schema.org Recipe JSON-LD is streamed inside `self.__next_f.push(...)` (read by `extractStreamedRecipeJson`). Only what the link returns openly is used; nothing needs a login and the private app API is not used. Some links return only the "Deeplink | Picnic" app-only page or just Open Graph tags: then nothing is saved and the import fails with a message telling the user to copy the text from the Picnic app and paste it. Tests: `tests/picnic.test.mjs` with saved pages in `tests/fixtures/`.
+
 ## Checking UI changes in the headless browser
 1. Start `npm run dev` in the background (or the Worker as above if the change involves `/api`), and wait until the URL answers.
 2. Write a throwaway Python Playwright script under `.factory/` (`from playwright.sync_api import sync_playwright`), open the URL with Chromium, click through the changed flow and its edge cases, and save screenshots under `.factory/`. Then look at them.

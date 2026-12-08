@@ -221,7 +221,7 @@ function saveImportedRecipe(parsed: Partial<Recipe>, id: string, image: string):
     title: parsed.title || 'Imported Recipe',
     description: parsed.description || '',
     category: parsed.category || 'Main',
-    prepTime: parsed.prepTime || 15,
+    prepTime: parsed.prepTime ?? 15,
     cookTime: parsed.cookTime || 20,
     servings: parsed.servings || 4,
     image,
