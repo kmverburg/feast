@@ -355,6 +355,9 @@ export function App() {
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         onOpenImportModal={() => setIsImportOpen(true)}
+        recipes={recipes}
+        showSearchDropdown={currentTab === 'recipes' && !!selectedRecipe}
+        onSelectRecipe={(rec) => setSelectedRecipe(rec)}
         theme={theme}
         toggleTheme={toggleTheme}
         language={language}
