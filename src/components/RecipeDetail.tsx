@@ -7,8 +7,9 @@ import { useWakeLock } from '../hooks/useWakeLock';
 import { Meal, formatMealDate, mealsWithRecipe } from '../services/mealService';
 import { usePeople } from '../services/peopleService';
 import { exportRecipePdf } from '../services/pdfExport';
+import { showToast } from '../services/toast';
 import { FeedbackDialog } from './FeedbackDialog';
-import { Clock, Users, Flame, Heart, Edit, Trash2, ShoppingBag, Play, ArrowLeft, ExternalLink, FileDown, MessageSquare, Image as ImageIcon, Timer, Pause, RotateCcw, X, CheckSquare, Square, Layers, RefreshCw } from 'lucide-react';
+import { Clock, Users, Flame, Heart, Edit, Trash2, ShoppingBag, Play, ArrowLeft, ExternalLink, Share2, Link as LinkIcon, FileDown, MessageSquare, Image as ImageIcon, Timer, Pause, RotateCcw, X, CheckSquare, Square, Layers, RefreshCw } from 'lucide-react';
 
 interface RecipeDetailProps {
   recipe: Recipe;
@@ -41,6 +42,25 @@ export const RecipeDetail: React.FC<RecipeDetailProps> = ({
 }) => {
   useWakeLock(keepAwake); // the screen stays on while a recipe is open, and nowhere else
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+
+  const shareLink = async () => {
+    setShareOpen(false);
+    const url = `${window.location.origin}/api/share/${encodeURIComponent(recipe.id)}`;
+    const title = language === 'en' && recipe.titleEn ? recipe.titleEn : recipe.title;
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title, url });
+      } catch { /* cancelled */ }
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast({ kind: 'success', message: language === 'nl' ? 'Link gekopieerd' : 'Link copied' });
+    } catch {
+      window.prompt(language === 'nl' ? 'Kopieer deze link' : 'Copy this link', url);
+    }
+  };
   const people = usePeople();
   const recipeMeals = mealsWithRecipe(meals, recipe.id);
   // Displayed fields based on selected language
@@ -149,15 +169,39 @@ export const RecipeDetail: React.FC<RecipeDetailProps> = ({
         </button>
 
         <div className="detail-nav-actions">
-          <button
-            className="btn btn-secondary btn-sm"
-            aria-label="PDF"
-            onClick={() => exportRecipePdf(recipe, language, currentServings, unitSystem)}
-            title="Opens the print dialog: choose Save as PDF"
-          >
-            <FileDown size={16} />
-            <span>PDF</span>
-          </button>
+          <div className="share-menu" style={{ position: 'relative' }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              aria-label="Share"
+              aria-haspopup="menu"
+              aria-expanded={shareOpen}
+              onClick={() => setShareOpen((o) => !o)}
+              title="Share this recipe"
+            >
+              <Share2 size={16} />
+              <span>Share</span>
+            </button>
+            {shareOpen && (
+              <div role="menu" className="card" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 20, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, minWidth: 190 }}>
+                <button role="menuitem" className="btn btn-secondary btn-sm" onClick={shareLink}>
+                  <LinkIcon size={16} />
+                  <span>{language === 'nl' ? 'Deel link' : 'Share link'}</span>
+                </button>
+                <button
+                  role="menuitem"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setShareOpen(false);
+                    exportRecipePdf(recipe, language, currentServings, unitSystem);
+                  }}
+                  title="Opens the print dialog: choose Save as PDF"
+                >
+                  <FileDown size={16} />
+                  <span>{language === 'nl' ? 'Opslaan als PDF' : 'Save as PDF'}</span>
+                </button>
+              </div>
+            )}
+          </div>
           <button className="btn btn-secondary btn-sm" aria-label="Feedback" onClick={() => setFeedbackOpen(true)} title="Tell what to improve: the AI proposes a change for you to check">
             <MessageSquare size={16} />
             <span>Feedback</span>
@@ -477,8 +521,8 @@ export const RecipeDetail: React.FC<RecipeDetailProps> = ({
           .detail-nav, .detail-nav-actions { gap: 0.4rem; }
           .detail-nav .btn { padding-left: 0.6rem; padding-right: 0.6rem; }
           /* five buttons do not fit with labels: the actions become icons (Back keeps its word) */
-          .detail-nav-actions .btn { width: 42px; padding-left: 0; padding-right: 0; }
-          .detail-nav-actions .btn span { display: none; }
+          .detail-nav-actions > .btn, .detail-nav-actions > .share-menu > .btn { width: 42px; padding-left: 0; padding-right: 0; }
+          .detail-nav-actions > .btn span, .detail-nav-actions > .share-menu > .btn span { display: none; }
         }
         .detail-nav-actions {
           display: flex;
