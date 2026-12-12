@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Recipe } from '../types/recipe';
+import { recipeMatchesQuery } from '../services/search';
 import { useReviewCount } from '../services/reviewWatcher';
 import { Loader2, AlertTriangle, UtensilsCrossed, ShoppingBag, Settings, Sun, Moon, Search, Plus, CalendarDays, X } from 'lucide-react';
 
@@ -15,6 +17,10 @@ interface NavbarProps {
   importBusy: number;
   importFailed: number;
   onOpenActivity: () => void;
+  recipes: Recipe[];
+  // True while a recipe is open: the list is not visible then, so results drop down under the field
+  showSearchDropdown: boolean;
+  onSelectRecipe: (recipe: Recipe) => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -30,8 +36,48 @@ export const Navbar: React.FC<NavbarProps> = ({
   importBusy,
   importFailed,
   onOpenActivity,
+  recipes,
+  showSearchDropdown,
+  onSelectRecipe,
 }) => {
   const reviewCount = useReviewCount();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [debounced, setDebounced] = useState(searchQuery);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  // Short debounce so the filter does not run on every keystroke; clearing is instant
+  useEffect(() => {
+    if (!searchQuery.trim()) {
+      setDebounced('');
+      return;
+    }
+    const id = window.setTimeout(() => setDebounced(searchQuery), 150);
+    return () => window.clearTimeout(id);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setDropdownOpen(!!searchQuery.trim());
+  }, [searchQuery]);
+
+  // Tap/click outside closes the dropdown
+  useEffect(() => {
+    const onDown = (e: Event) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setDropdownOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
+  }, []);
+
+  const results = React.useMemo(
+    () => (showSearchDropdown && debounced.trim() ? recipes.filter((r) => recipeMatchesQuery(r, debounced)).slice(0, 8) : []),
+    [recipes, debounced, showSearchDropdown]
+  );
+  const dropdownVisible = showSearchDropdown && dropdownOpen && !!searchQuery.trim() && debounced.trim() === searchQuery.trim();
+  const titleOf = (r: Recipe) => (language === 'en' && r.titleEn ? r.titleEn : r.title);
   return (
     <>
       {/* Desktop & Header Bar */}
@@ -45,7 +91,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {(import.meta as any).env?.VITE_APP_ENV === 'preview' && <span className="env-badge">TEST</span>}
           </div>
 
-          <div className="search-box">
+          <div className="search-box" ref={boxRef}>
             <Search size={18} className="search-icon" />
             <input
               type="text"
@@ -53,7 +99,13 @@ export const Navbar: React.FC<NavbarProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') setSearchQuery('');
+                if (e.key === 'Escape') {
+                  if (showSearchDropdown && dropdownOpen) setDropdownOpen(false);
+                  else setSearchQuery('');
+                }
+              }}
+              onFocus={() => {
+                if (searchQuery.trim()) setDropdownOpen(true);
               }}
               className="search-input"
             />
@@ -70,6 +122,30 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <X size={16} />
               </button>
+            )}
+            {dropdownVisible && (
+              <ul className="search-dropdown" role="listbox" aria-label="Search results">
+                {results.length === 0 ? (
+                  <li className="search-dropdown-empty">{language === 'nl' ? 'Geen recepten gevonden' : 'No recipes found'}</li>
+                ) : (
+                  results.map((r) => (
+                    <li key={r.id} role="option" aria-selected={false}>
+                      <button
+                        type="button"
+                        className="search-dropdown-item"
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          setSearchQuery('');
+                          onSelectRecipe(r);
+                        }}
+                      >
+                        <span className="search-dropdown-title">{titleOf(r)}</span>
+                        {r.category && <span className="search-dropdown-meta">{r.category}</span>}
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
             )}
           </div>
 
@@ -325,6 +401,42 @@ export const Navbar: React.FC<NavbarProps> = ({
           color: var(--text-muted);
           cursor: pointer;
         }
+        .search-dropdown {
+          position: absolute;
+          top: calc(100% + 6px);
+          left: 0;
+          right: 0;
+          margin: 0;
+          padding: 0.35rem;
+          list-style: none;
+          background: var(--bg-secondary);
+          border: 1px solid var(--border-color);
+          border-radius: var(--radius-md);
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+          max-height: min(60vh, 420px);
+          overflow-y: auto;
+          z-index: 200;
+        }
+        .search-dropdown-item {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 0.75rem;
+          width: 100%;
+          padding: 0.65rem 0.75rem;
+          border: none;
+          border-radius: var(--radius-sm);
+          background: none;
+          color: var(--text-main);
+          font-size: 0.95rem;
+          text-align: left;
+          cursor: pointer;
+        }
+        .search-dropdown-item:hover,
+        .search-dropdown-item:focus-visible { background: var(--bg-card-hover); outline: none; }
+        .search-dropdown-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .search-dropdown-meta { flex-shrink: 0; font-size: 0.75rem; color: var(--text-muted); }
+        .search-dropdown-empty { padding: 0.65rem 0.75rem; color: var(--text-muted); font-size: 0.9rem; }
         .search-clear:hover { color: var(--text-main); }
         .search-input:focus {
           border-color: var(--accent-primary);
@@ -369,6 +481,13 @@ export const Navbar: React.FC<NavbarProps> = ({
           }
           .search-icon {
             left: 0.8rem;
+          }
+          /* the field is narrow on a phone: let the results use the full width under the header */
+          .search-dropdown {
+            position: fixed;
+            top: 72px;
+            left: 0.75rem;
+            right: 0.75rem;
           }
           .search-box {
             flex: 1 1 140px;
