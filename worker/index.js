@@ -2,6 +2,7 @@ import { geminiProxy } from './gemini.js';
 import { processWork, readWork, acknowledge, clipWorkList, pendingEntries, addImport, enqueueFeedback } from './work.js';
 import { aiReady } from './providers.js';
 import { readProposals, createFeedback, addComment, decide } from './feedback.js';
+import { handleShare } from './share.js';
 import { getVapid, addSubscription, removeSubscription, readSubscriptions, sendPush } from './push.js';
 
 // Feast: serves the app (static assets) and stores one shared state in KV.
@@ -261,14 +262,16 @@ async function route(req, env, ctx) {
   const isClientLog = url.pathname === '/api/log';
   const isWork = url.pathname === '/api/work' || url.pathname === '/api/work/ack' || url.pathname === '/api/work/retry' || url.pathname === '/api/work/import';
   const isBench = url.pathname === '/api/bench' || url.pathname === '/api/bench/run';
+  const isShare = url.pathname.startsWith('/api/share/');
   const isPush = url.pathname.startsWith('/api/push/');
   const isFeedback = url.pathname === '/api/feedback' || url.pathname.startsWith('/api/feedback/');
-  if (!isState && !isBench && !isPush && !isFeedback && !isGemini && !isImage && !isActivity && !isClientLog && !isWork) return env.ASSETS.fetch(req);
+  if (!isState && !isShare && !isBench && !isPush && !isFeedback && !isGemini && !isImage && !isActivity && !isClientLog && !isWork) return env.ASSETS.fetch(req);
 
   // Cloudflare Access adds this header after login. Without it, refuse.
   // (DEV_SKIP_ACCESS is only ever set in .dev.vars for running the worker locally.)
   if (!req.headers.get('Cf-Access-Jwt-Assertion') && env.DEV_SKIP_ACCESS !== '1') return new Response('Forbidden', { status: 403 });
 
+  if (isShare) return req.method === 'GET' ? handleShare(url, env) : new Response('Method not allowed', { status: 405 });
   if (isWork) return handleWork(url, req, env, ctx);
   if (isBench) return handleBench(url, req, env);
   if (isPush) return handlePush(url, req, env);
@@ -308,7 +311,7 @@ export default {
       const res = await route(req, env, ctx);
       if (url.pathname.startsWith('/api/')) {
         // One line per API call: route, status and time. 4xx/5xx are warnings so they stand out.
-        const path = url.pathname.startsWith('/api/image/') ? '/api/image/:id' : url.pathname;
+        const path = url.pathname.startsWith('/api/image/') ? '/api/image/:id' : url.pathname.startsWith('/api/share/') ? '/api/share/:id' : url.pathname;
         log(res.status >= 500 ? 'error' : res.status >= 400 ? 'warn' : 'info', {
           event: 'request',
           method: req.method,
