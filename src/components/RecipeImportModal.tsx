@@ -224,7 +224,7 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
             </form>
           )}
 
-          {/* Paste HTML / Text Tab Content */}
+          {/* Paste text Tab Content */}
           {activeTab === 'paste' && (
             <form onSubmit={handlePasteSubmit} className="tab-content">
               <p className="tab-hint">
