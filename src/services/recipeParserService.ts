@@ -231,7 +231,18 @@ export function parseRawTextToRecipe(text: string): Partial<Recipe> {
 // Headings that are never a part of a recipe (page furniture, or the list's own title)
 const NOT_A_PART = /^(?:ingredi[eë]nt(?:en|s)?|instructions?|bereiding(?:swijze)?|method|directions?|kookstand|cook mode|tips?|notes?|notities|opmerkingen|related.*|gerelateerd.*|equipment|benodigdheden|nutrition.*|voedingswaarden?)$/i;
 
-const normIng = (s: string) => decodeHtmlEntities(s.replace(/<[^>]*>/g, ' ')).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+// A tag, where quoted attribute values may contain ">" (Alpine.js: x-init="() => a = b")
+const TAG_SRC = `<\\/?[a-zA-Z!][^\\s>/]*(?:[^>"']|"[^"]*"|'[^']*')*>`;
+const stripTags = (s: string) => s.replace(new RegExp(TAG_SRC, 'g'), ' ');
+// Text that is not part of an item: buttons (with screen-reader texts), scripts, icons
+const dropNoise = (s: string) => s.replace(/<(button|script|style|svg|noscript)\b[\s\S]*?<\/\1>/gi, ' ');
+
+const normIng = (s: string) => decodeHtmlEntities(stripTags(dropNoise(s))).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+// A page item matches an ingredient when it equals it, or starts with it and only a short extra text
+// (a brand name from an ad) follows.
+const itemMatches = (item: string, want: string) =>
+  item === want || (want.length >= 6 && item.startsWith(want) && item.length - want.length <= 20);
 
 // The JSON-LD list of a recipe has no headings, but the page does (WP Recipe Maker, Tasty Recipes, plain
 // "<p>Sauce:</p><ul>"). Find the page's list items that equal the ingredients, in order, and read the heading
@@ -242,32 +253,38 @@ export function findIngredientGroups(html: string, ingredients: string[]): { tit
   const want = ingredients.map(normIng);
   if (want.some(w => !w)) return null;
 
-  const lis: { start: number; end: number; text: string }[] = [];
-  const liRe = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+  const allLis: { start: number; end: number; text: string }[] = [];
+  const liRe = new RegExp(`<li\\b(?:[^>"']|"[^"]*"|'[^']*')*>([\\s\\S]*?)<\\/li>`, 'gi');
   let m: RegExpExecArray | null;
-  while ((m = liRe.exec(html)) !== null) lis.push({ start: m.index, end: m.index + m[0].length, text: normIng(m[1]) });
+  while ((m = liRe.exec(html)) !== null) allLis.push({ start: m.index, end: m.index + m[0].length, text: normIng(m[1]) });
+  // Empty items (spacers) are ignored when matching
+  const lis = allLis.filter(l => l.text);
 
   // Possible headings: a short block with only text (and bold/italic) in it, outside any list item
   const cands: { start: number; end: number; text: string }[] = [];
-  const hRe = /<(h[1-6]|p|div|strong|b|span|dt|legend)\b[^>]*>((?:[^<]|<\/?(?:strong|b|em|i|u|span)\b[^>]*>)*)<\/\1>/gi;
+  const attrs = `(?:[^>"']|"[^"]*"|'[^']*')*`;
+  const hRe = new RegExp(`<(h[1-6]|p|div|strong|b|span|dt|legend)\\b${attrs}>((?:[^<]|<\\/?(?:strong|b|em|i|u|span)\\b${attrs}>)*)<\\/\\1>`, 'gi');
   while ((m = hRe.exec(html)) !== null) {
-    const text = decodeHtmlEntities(m[2].replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+    const text = decodeHtmlEntities(stripTags(m[2])).replace(/\s+/g, ' ').trim();
     if (!text || text.length > 60) continue;
     const start = m.index, end = start + m[0].length;
-    if (lis.some(l => start >= l.start && start < l.end)) continue;
+    if (allLis.some(l => start >= l.start && start < l.end)) continue;
     if (cands.some(c => start >= c.start && end <= c.end)) continue;
     cands.push({ start, end, text });
   }
 
   // A run of list items that is the full ingredient list, in order (the same ingredient may come twice)
   for (let s = 0; s + want.length <= lis.length; s++) {
-    if (!want.every((w, k) => lis[s + k].text === w)) continue;
+    if (!want.every((w, k) => itemMatches(lis[s + k].text, w))) continue;
     const between = (a: number, b: number) => cands.filter(c => c.start >= a && c.end <= b);
     const groups: { title: string | null; count: number }[] = [];
-    // Heading before the first item: the closest one, ignoring the list's own title
-    const before = between(s > 0 ? lis[s - 1].end : 0, lis[s].start);
-    const first = before[before.length - 1];
-    let firstTitle: string | null = first ? first.text.replace(/\s*:$/, '').trim() : null;
+    // Heading of the first list: the text block directly before its <ul>/<ol>, not one further up the page
+    let firstTitle: string | null = null;
+    const listOpen = html.slice(0, lis[s].start).search(/<(?:ul|ol)\b(?:[^>"']|"[^"]*"|'[^']*')*>(?:\s|<li\b[^>]*>\s*<\/li>)*$/i);
+    if (listOpen >= 0) {
+      const first = cands.find(c => c.end <= listOpen && /^\s*$/.test(html.slice(c.end, listOpen)));
+      if (first) firstTitle = first.text.replace(/\s*:$/, '').trim();
+    }
     if (firstTitle && NOT_A_PART.test(firstTitle)) firstTitle = null;
     let cur = { title: firstTitle, count: 0 };
     groups.push(cur);
