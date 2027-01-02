@@ -3,8 +3,10 @@ import {
   parseUrlToRecipe,
   parseHtmlContentToRecipe,
   parseRawTextToRecipe,
+  htmlToText,
   isUsableRecipe,
 } from './recipeParserService';
+import { SavedPageKind } from './savedPage';
 import { parseRecipeWithGemini, isGeminiAvailable } from './geminiService';
 import { classifyGeminiError } from '../shared/geminiErrors';
 import { dropDefaultSeasoningAmounts } from '../shared/importTasks';
@@ -18,7 +20,7 @@ import { uploadDataUrl } from './imageService';
 // Imports run in the background, one at a time. The import dialog only queues a job;
 // the finished recipe is saved straight away (the translation queue picks it up next).
 
-export type ImportJobKind = 'url' | 'text' | 'photo';
+export type ImportJobKind = 'url' | 'text' | 'photo' | 'page';
 
 export interface ImportJob {
   id: string;
@@ -30,6 +32,9 @@ export interface ImportJob {
   // payloads: text and url survive a reload; a photo only lives in memory
   url?: string;
   text?: string;
+  // a saved web page file: text is its cleaned content (see savedPage)
+  pageKind?: SavedPageKind;
+  sourceUrl?: string;
   // a photo handed to the server: it is read there, also when the app is closed; the recipe arrives as a patch
   remote?: boolean;
   imageUrl?: string;
@@ -65,13 +70,15 @@ let running = false;
 const jobListeners = new Set<() => void>();
 const eventListeners = new Set<(event: ImportEvent) => void>();
 
-const persist = () => {
+const persist = (): boolean => {
+  let saved = true;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(jobs));
   } catch {
-    // ignore
+    saved = false;
   }
   jobListeners.forEach((cb) => cb());
+  return saved;
 };
 
 export const getImportJobs = (): ImportJob[] => jobs;
@@ -96,6 +103,7 @@ const patchJob = (id: string, patch: Partial<ImportJob>) => {
 type NewJob =
   | { kind: 'url'; url: string }
   | { kind: 'text'; text: string }
+  | { kind: 'page'; text: string; fileName: string; pageKind: SavedPageKind; sourceUrl?: string }
   | { kind: 'photo'; dataUrl: string; fileName: string };
 
 export function enqueueImport(spec: NewJob): ImportJob {
@@ -103,15 +111,22 @@ export function enqueueImport(spec: NewJob): ImportJob {
   const job: ImportJob = {
     id,
     kind: spec.kind,
-    label: spec.kind === 'url' ? spec.url : spec.kind === 'text' ? 'Pasted text' : spec.fileName,
+    label: spec.kind === 'url' ? spec.url : spec.kind === 'text' ? 'Pasted text' : spec.kind === 'page' ? spec.fileName : spec.fileName,
     status: 'queued',
     createdAt: new Date().toISOString(),
     url: spec.kind === 'url' ? spec.url : undefined,
-    text: spec.kind === 'text' ? spec.text : undefined,
+    text: spec.kind === 'text' || spec.kind === 'page' ? spec.text : undefined,
+    pageKind: spec.kind === 'page' ? spec.pageKind : undefined,
+    sourceUrl: spec.kind === 'page' ? spec.sourceUrl : undefined,
   };
   if (spec.kind === 'photo') photoPayloads.set(id, { dataUrl: spec.dataUrl, fileName: spec.fileName });
   jobs = [...jobs, job];
-  persist();
+  if (!persist() && spec.kind === 'page') {
+    // the app's storage is full: without it the import would be lost when the app closes
+    jobs = jobs.filter((j) => j.id !== id);
+    persist();
+    throw new Error('This page is too big to keep for importing. Copy the recipe text instead.');
+  }
   startImportQueue();
   return job;
 }
@@ -180,6 +195,30 @@ async function parseJob(job: ImportJob, setMethod: (m: string) => void): Promise
       return parseRecipeWithGemini(text.slice(0, 60000), false);
     }
     throw new Error('Could not find a recipe in the pasted text.');
+  }
+
+  if (job.kind === 'page') {
+    const text = job.text!;
+    const sourceUrl = job.sourceUrl;
+    // An HTML file keeps the hidden recipe data (JSON-LD): use it. No guessing from menu texts.
+    if (job.pageKind === 'html') {
+      setMethod('Saved web page');
+      const parsed = parseHtmlContentToRecipe(text, sourceUrl, false);
+      if (isUsableRecipe(parsed)) return { ...parsed, sourceUrl };
+    }
+    // An MHTML file has only the text of the page, or the page has no recipe data: the AI reads the text
+    if (!(await isGeminiAvailable())) {
+      throw new Error(
+        job.pageKind === 'mhtml'
+          ? 'Reading this file needs the AI key. Save the page as "HTML only" or "Webpage, HTML only", or copy the recipe text and paste it.'
+          : 'No recipe data found in this page, and reading its text needs the AI key. Copy the recipe text and paste it instead.'
+      );
+    }
+    setMethod('AI (saved web page)');
+    const pageText = job.pageKind === 'mhtml' ? text : htmlToText(text);
+    const parsed = await withRetries(() => parseRecipeWithGemini(pageText.slice(0, 60000), false), setMethod, 'AI (saved web page)');
+    if (!isUsableRecipe(parsed)) throw new Error('Could not find a recipe in this page.');
+    return { ...parsed, sourceUrl };
   }
 
   // photo

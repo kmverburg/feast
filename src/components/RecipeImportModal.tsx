@@ -2,7 +2,51 @@ import React, { useRef, useState } from 'react';
 import { enqueueImport } from '../services/importQueue';
 import { photoToScanDataUrl } from '../services/imageService';
 import { showToast } from '../services/toast';
-import { Globe, Camera, Upload, Sparkles, X, Clipboard, PenLine } from 'lucide-react';
+import { MAX_FILE_BYTES, SavedPage, SavedPageError, readSavedPage } from '../services/savedPage';
+import { Globe, Camera, Upload, Sparkles, X, Clipboard, PenLine, FileText } from 'lucide-react';
+
+type Tab = 'url' | 'paste' | 'photo' | 'page' | 'manual';
+
+type Device = 'android' | 'iphone' | 'computer';
+const detectDevice = (): Device => {
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  if (/android/i.test(ua)) return 'android';
+  if (/iphone|ipad|ipod/i.test(ua)) return 'iphone';
+  return 'computer';
+};
+
+// Short steps to save a page, the device in use first
+const SAVE_STEPS: Record<Device, { title: string; steps: string[] }> = {
+  computer: {
+    title: 'On a computer',
+    steps: [
+      'Chrome, Brave or Edge: press Ctrl+S (Cmd+S on a Mac). Choose "Webpage, HTML only" or "Webpage, Complete" as the type.',
+      'Firefox: press Ctrl+S (Cmd+S on a Mac). Choose "Web Page, HTML only" or "Web Page, complete".',
+      'Safari: choose File > Save As and set Format to "Page Source". Not "Web Archive".',
+      'Then choose the saved .html file here, or drop it on the box.',
+    ],
+  },
+  android: {
+    title: 'On an Android phone',
+    steps: [
+      'Chrome: tap the three dots, then Download. The page is saved as an .mhtml file in your Downloads.',
+      'Choose that file here. The AI reads the text of the page, so this needs the AI key.',
+    ],
+  },
+  iphone: {
+    title: 'On an iPhone or iPad',
+    steps: [
+      'Safari on an iPhone cannot save a page as an HTML file, so this option does not work there.',
+      'Copy the recipe text and use "Paste text" instead, or paste the link in "Web URL".',
+    ],
+  },
+};
+const DEVICE_ORDER: Record<Device, Device[]> = {
+  computer: ['computer', 'android', 'iphone'],
+  android: ['android', 'computer', 'iphone'],
+  iphone: ['iphone', 'computer', 'android'],
+};
+
 
 interface RecipeImportModalProps {
   onManualAdd: () => void;
@@ -12,12 +56,15 @@ interface RecipeImportModalProps {
 // The dialog only queues the import: it closes at once, the work happens in the background
 // (see importQueue) and a notification tells you when the recipe is in.
 export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAdd, onClose }) => {
-  const [activeTab, setActiveTab] = useState<'url' | 'paste' | 'photo' | 'manual'>('url');
+  const [activeTab, setActiveTab] = useState<Tab>('url');
   const [urlInput, setUrlInput] = useState('');
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const [pasteInput, setPasteInput] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [page, setPage] = useState<{ name: string; data: SavedPage } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [device] = useState(detectDevice);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -62,7 +109,30 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
     queued(selectedFile.name);
   };
 
-  const switchTab = (tab: 'url' | 'paste' | 'photo' | 'manual') => {
+  const readPageFile = async (file: File | undefined) => {
+    if (!file) return;
+    setErrorMsg('');
+    setPage(null);
+    try {
+      if (file.size > MAX_FILE_BYTES) throw new SavedPageError('That file is too big (over 30 MB).');
+      setPage({ name: file.name, data: readSavedPage(await file.text(), file.name) });
+    } catch (err) {
+      setErrorMsg(err instanceof SavedPageError ? err.message : 'Could not read that file.');
+    }
+  };
+
+  const handlePageSubmit = () => {
+    if (!page) return;
+    try {
+      enqueueImport({ kind: 'page', text: page.data.text, fileName: page.name, pageKind: page.data.kind, sourceUrl: page.data.sourceUrl });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not start the import.');
+      return;
+    }
+    queued(page.name);
+  };
+
+  const switchTab = (tab: Tab) => {
     setActiveTab(tab);
     setErrorMsg('');
   };
@@ -82,23 +152,24 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
 
         <div className="modal-body">
           {/* Tab Selection */}
-          <div className="import-tabs">
-            <button className={`import-tab ${activeTab === 'url' ? 'active' : ''}`} onClick={() => switchTab('url')}>
+          <div className="import-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={activeTab === 'url'} className={`import-tab ${activeTab === 'url' ? 'active' : ''}`} onClick={() => switchTab('url')}>
               <Globe size={18} />
               <span>Web URL</span>
             </button>
-
-            <button className={`import-tab ${activeTab === 'paste' ? 'active' : ''}`} onClick={() => switchTab('paste')}>
+            <button type="button" role="tab" aria-selected={activeTab === 'paste'} className={`import-tab ${activeTab === 'paste' ? 'active' : ''}`} onClick={() => switchTab('paste')}>
               <Clipboard size={18} />
-              <span>Paste HTML / Text</span>
+              <span>Paste text</span>
             </button>
-
-            <button className={`import-tab ${activeTab === 'photo' ? 'active' : ''}`} onClick={() => switchTab('photo')}>
+            <button type="button" role="tab" aria-selected={activeTab === 'photo'} className={`import-tab ${activeTab === 'photo' ? 'active' : ''}`} onClick={() => switchTab('photo')}>
               <Camera size={18} />
               <span>Photo</span>
             </button>
-
-            <button className={`import-tab ${activeTab === 'manual' ? 'active' : ''}`} onClick={() => switchTab('manual')}>
+            <button type="button" role="tab" aria-selected={activeTab === 'page'} className={`import-tab ${activeTab === 'page' ? 'active' : ''}`} onClick={() => switchTab('page')}>
+              <FileText size={18} />
+              <span>Saved page</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'manual'} className={`import-tab ${activeTab === 'manual' ? 'active' : ''}`} onClick={() => switchTab('manual')}>
               <PenLine size={18} />
               <span>Add manually</span>
             </button>
@@ -153,7 +224,7 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
             </form>
           )}
 
-          {/* Paste HTML / Text Tab Content */}
+          {/* Paste text Tab Content */}
           {activeTab === 'paste' && (
             <form onSubmit={handlePasteSubmit} className="tab-content">
               <p className="tab-hint">
@@ -226,10 +297,55 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
             </div>
           )}
 
+          {/* Saved web page tab content */}
+          {activeTab === 'page' && (
+            <div className="tab-content">
+              <p className="tab-hint">
+                Save the recipe page in your browser and choose that file. Nothing in the file is run or shown; only the recipe is read from it.
+              </p>
+
+              <label
+                className={`file-dropzone card page-drop ${dragging ? 'dragging' : ''}`}
+                onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => { e.preventDefault(); setDragging(false); void readPageFile(e.dataTransfer.files?.[0]); }}
+              >
+                <FileText size={36} color="var(--accent-primary)" />
+                <span className="dropzone-title">{page ? page.name : 'Choose a saved web page'}</span>
+                <span className="dropzone-sub">
+                  {page ? `Ready${page.data.sourceUrl ? ` · ${page.data.sourceUrl.replace(/^https?:\/\/(www\.)?/, '').slice(0, 50)}` : ''}. Click to choose another.` : '.html, .htm, .mhtml or .mht. Click or drop here'}
+                </span>
+                <input
+                  type="file"
+                  accept=".html,.htm,.mhtml,.mht,text/html"
+                  className="file-input-hidden"
+                  onChange={(e) => { void readPageFile(e.target.files?.[0]); e.target.value = ''; }}
+                />
+              </label>
+
+              <button type="button" disabled={!page} onClick={handlePageSubmit} className="btn btn-primary w-full">
+                <Sparkles size={18} />
+                <span>Import Saved Page</span>
+              </button>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="error-box card">
               <p>{errorMsg}</p>
             </div>
+          )}
+
+          {activeTab === 'page' && (
+              <div className="save-steps">
+                <strong>How to save a page</strong>
+                {DEVICE_ORDER[device].map((d) => (
+                  <div key={d} className="save-steps-group">
+                    <span className="save-steps-title">{SAVE_STEPS[d].title}{d === device ? ' (this device)' : ''}</span>
+                    <ol>{SAVE_STEPS[d].steps.map((st) => <li key={st}>{st}</li>)}</ol>
+                  </div>
+                ))}
+              </div>
           )}
         </div>
       </div>
@@ -244,22 +360,25 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
           gap: 0.5rem;
         }
         .import-tabs {
-          display: flex;
-          gap: 0.5rem;
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 0.35rem;
           margin-bottom: 1.25rem;
           background: var(--bg-primary);
           padding: 0.35rem;
           border-radius: var(--radius-md);
           border: 1px solid var(--border-color);
         }
+        .import-tab:last-child { grid-column: 1 / -1; }
         .import-tab {
-          flex: 1;
           display: flex;
           align-items: center;
           justify-content: center;
           gap: 0.4rem;
-          padding: 0.6rem 0.85rem;
-          border: none;
+          min-height: 44px;
+          min-width: 0;
+          padding: 0.5rem 0.6rem;
+          border: 1px solid transparent;
           background: none;
           color: var(--text-muted);
           font-family: var(--font-heading);
@@ -269,11 +388,24 @@ export const RecipeImportModal: React.FC<RecipeImportModalProps> = ({ onManualAd
           cursor: pointer;
           transition: all 0.2s ease;
         }
+        .import-tab svg { flex: none; width: 18px; height: 18px; }
+        .import-tab span { min-width: 0; }
         .import-tab.active {
           background: var(--bg-card);
           color: var(--accent-primary);
+          border-color: var(--accent-primary);
           box-shadow: var(--shadow-sm);
         }
+        @media (min-width: 640px) {
+          .import-tabs { grid-template-columns: repeat(5, minmax(0, auto)); }
+          .import-tab:last-child { grid-column: auto; }
+        }
+        .page-drop { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; overflow-wrap: anywhere; }
+        .page-drop.dragging { border-color: var(--accent-primary); background: var(--badge-bg); }
+        .save-steps { margin-top: 1.25rem; display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.85rem; color: var(--text-muted); }
+        .save-steps strong { color: var(--text-main); }
+        .save-steps-title { font-weight: 600; color: var(--text-main); }
+        .save-steps ol { margin: 0.25rem 0 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.25rem; }
         .tab-content {
           display: flex;
           flex-direction: column;

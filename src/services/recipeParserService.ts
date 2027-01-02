@@ -389,13 +389,13 @@ export function parseOpenGraph(html: string): { title: string; image?: string } 
 }
 
 export const PICNIC_APP_ONLY_MESSAGE =
-  'Picnic only shares this recipe inside the app. Open it there, copy the text, and paste it here (the "Paste HTML / Text" tab).';
+  'Picnic only shares this recipe inside the app. Open it there, copy the text, and paste it here (the "Paste text" tab).';
 
 export function picnicOpenGraphOnlyMessage(title: string): string {
-  return `Picnic only shared the title ("${title}") and picture of this recipe, not the ingredients and steps. Open it in the Picnic app, copy the text, and paste it in the "Paste HTML / Text" tab. Nothing was saved.`;
+  return `Picnic only shared the title ("${title}") and picture of this recipe, not the ingredients and steps. Open it in the Picnic app, copy the text, and paste it in the "Paste text" tab. Nothing was saved.`;
 }
 
-export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string): Partial<Recipe> | null {
+export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string, textFallback = true): Partial<Recipe> | null {
   try {
     // Unwrap JSON wrapper if proxy returned { contents: "<html>..." }
     if (htmlContent.trim().startsWith('{') && htmlContent.includes('"contents":')) {
@@ -540,7 +540,7 @@ export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string
     }
 
     // 2. Text fallback if there was no usable JSON-LD: scan the visible text, not the page source
-    return parseRawTextToRecipe(htmlToText(htmlContent));
+    return textFallback ? parseRawTextToRecipe(htmlToText(htmlContent)) : null;
   } catch (error) {
     console.error('HTML parsing error:', error);
     return null;
@@ -745,7 +745,7 @@ function parseJinaMarkdownToRecipe(markdown: string, sourceUrl?: string): Partia
 // ---------------------------------------------------------------------------
 
 export const BLOCKED_SITE_MESSAGE =
-  'This site blocks automated access (bot protection). Open the page in your browser, select all and copy it, then use the "Paste HTML / Text" tab.';
+  'This site blocks automated access (bot protection). Open the page in your browser, select all and copy it, then use the "Paste text" tab.';
 
 const HTML_PROXIES: Array<{ name: string; fetch: (u: string) => Promise<string> }> = [
   {
@@ -840,7 +840,7 @@ export async function parseUrlToRecipe(
   }
 
   if (blocked) throw new Error(BLOCKED_SITE_MESSAGE);
-  throw new Error('Could not find a recipe on this page. Open it in a new tab, copy the page content, and use the "Paste HTML / Text" tab to import it.');
+  throw new Error('Could not find a recipe on this page. Open it in a new tab, copy the page content, and use the "Paste text" tab to import it.');
 }
 
 /** The readable text of a page (no recipe parsing), for handing to an AI. */
