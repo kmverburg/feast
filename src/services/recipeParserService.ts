@@ -378,7 +378,7 @@ export function picnicOpenGraphOnlyMessage(title: string): string {
   return `Picnic only shared the title ("${title}") and picture of this recipe, not the ingredients and steps. Open it in the Picnic app, copy the text, and paste it in the "Paste HTML / Text" tab. Nothing was saved.`;
 }
 
-export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string): Partial<Recipe> | null {
+export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string, textFallback = true): Partial<Recipe> | null {
   try {
     // Unwrap JSON wrapper if proxy returned { contents: "<html>..." }
     if (htmlContent.trim().startsWith('{') && htmlContent.includes('"contents":')) {
@@ -523,7 +523,7 @@ export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string
     }
 
     // 2. Text fallback if there was no usable JSON-LD: scan the visible text, not the page source
-    return parseRawTextToRecipe(htmlToText(htmlContent));
+    return textFallback ? parseRawTextToRecipe(htmlToText(htmlContent)) : null;
   } catch (error) {
     console.error('HTML parsing error:', error);
     return null;
