@@ -238,6 +238,36 @@ function extractParentheticals(text: string): { text: string; inner: string[] } 
   return { text: out.replace(/[()]/g, '').replace(/\s+/g, ' ').trim(), inner };
 }
 
+const UNIT_PATTERN = [
+  'tablespoons?', 'tbsp', 'teaspoons?', 'tsp', 'cups?', 'grams?', 'gram', 'gr', 'g', 'kg', 'milliliters?', 'ml', 'liters?', 'l',
+  'ounces?', 'oz', 'pounds?', 'lbs?', 'cloves?', 'pinch(?:es)?', 'handfuls?', 'slices?', 'packets?', 'cans?', 'pieces?', 'pcs',
+  // Dutch
+  'eetlepels?', 'el', 'theelepels?', 'tl', 'kilo(?:gram)?', 'dl', 'cl', 'teen', 'teentjes?', 'blik(?:je|jes|ken)?',
+  'snuf(?:je|jes)?', 'plak(?:je|jes|ken)?', 'bos(?:je|jes|sen)?', 'takjes?', 'blaadjes?', 'zakjes?', 'stuks?', 'kopjes?',
+].join('|');
+
+const DUTCH_UNIT_NAMES: Record<string, string> = {
+  eetlepel: 'el', eetlepels: 'el', theelepel: 'tl', theelepels: 'tl', gr: 'g', gram: 'g', kilo: 'kg', kilogram: 'kg',
+};
+
+const normalizeUnit = (raw: string): string => {
+  const u = raw.toLowerCase();
+  return DUTCH_UNIT_NAMES[u] || u;
+};
+
+const UNICODE_FRACTIONS: Record<string, string> = {
+  '½': '1/2', '¼': '1/4', '¾': '3/4', '⅓': '1/3', '⅔': '2/3', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8',
+};
+
+// The amount at the start of a line: "1,5" -> "1.5", "1 ½" -> "1 1/2". The rest of the line is left alone.
+function normalizeLeadingAmount(line: string): string {
+  const lead = line.match(/^[-*•\s]*[\d.,\/\s½¼¾⅓⅔⅛⅜⅝⅞–-]*/)![0];
+  const fixed = lead
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/(\d)?\s*([½¼¾⅓⅔⅛⅜⅝⅞])/g, (_, whole, f) => `${whole ? `${whole} ` : ''}${UNICODE_FRACTIONS[f]}`);
+  return fixed + line.slice(lead.length);
+}
+
 export function parsePureMetricIngredient(rawLine: string): { amount: number; unit: string; name: string; notes?: string } {
   let line = convertFahrenheitToCelsiusInText(rawLine).trim();
 
@@ -276,13 +306,14 @@ export function parsePureMetricIngredient(rawLine: string): { amount: number; un
 
   // 2. Standard metric conversion if parenthetical metric was not present
   line = line.replace(/(\d+)\s+and\s+(\d+\/\d+)/gi, '$1 $2');
+  line = normalizeLeadingAmount(line);
   // Ranges like "1/2 to 3/4 cup" or "2-3 tbsp": keep the upper bound (safer for shopping)
-  line = line.replace(/^([-*•\s]*)\d[\d\/\. ]*?\s*(?:to|–|-)\s*(\d[\d\/\. ]*\s)/i, '$1$2');
-  
-  const regex = /^([\d\/\.\s-]+)?\s*(tablespoons?|tablespoon|tbsp|teaspoons?|teaspoon|tsp|cups?|cup|grams?|gram|g|kg|milliliters?|ml|liters?|l|ounces?|oz|pounds?|lbs?|lb|cloves?|clove|pinches|pinch|handfuls?|handful|slices?|slice|packets?|packet|cans?|can|pieces?|piece|pcs)?\s+(.+)$/i;
+  line = line.replace(/^([-*•\s]*)\d[\d\/\. ]*?\s*(?:to|–|-)\s*(\d[\d\/\. ]*(?=\s|[a-z]))/i, '$1$2');
+
+  const regex = new RegExp(`^([\\d\\/\\.\\s-]+)?\\s*(${UNIT_PATTERN})?(?:\\.?\\s+)(.+)$`, 'i');
   const match = line.replace(/^[-*•\s]+/, '').match(regex);
 
-  let amount = 1;
+  let amount = 0; // no amount in the line
   let unit = '';
   let name = line;
 
@@ -304,7 +335,8 @@ export function parsePureMetricIngredient(rawLine: string): { amount: number; un
       }
     }
 
-    unit = match[2] ? match[2].toLowerCase() : '';
+    unit = match[2] ? normalizeUnit(match[2]) : '';
+    if (!rawAmt && unit) amount = 1; // "Snufje zout"
     name = match[3] || line;
 
     const stripped = extractParentheticals(name);

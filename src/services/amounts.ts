@@ -106,14 +106,14 @@ interface UnitGroup {
 }
 
 const UNIT_GROUPS: UnitGroup[] = [
-  { aliases: ['teentje', 'teentjes', 'clove', 'cloves'], nl: ['teentje', 'teentjes'], en: ['clove', 'cloves'], countable: true },
+  { aliases: ['teen', 'teentje', 'teentjes', 'clove', 'cloves'], nl: ['teentje', 'teentjes'], en: ['clove', 'cloves'], countable: true },
   { aliases: ['el', 'eetlepel', 'eetlepels', 'tbsp', 'tablespoon', 'tablespoons'], nl: ['el', 'el'], en: ['tbsp', 'tbsp'] },
   { aliases: ['tl', 'theelepel', 'theelepels', 'tsp', 'teaspoon', 'teaspoons'], nl: ['tl', 'tl'], en: ['tsp', 'tsp'] },
   { aliases: ['stuk', 'stuks', 'piece', 'pieces', 'pcs'], nl: ['stuk', 'stuks'], en: ['piece', 'pieces'], countable: true },
   { aliases: ['takje', 'takjes', 'sprig', 'sprigs'], nl: ['takje', 'takjes'], en: ['sprig', 'sprigs'], countable: true },
   { aliases: ['blaadje', 'blaadjes', 'leaf', 'leaves'], nl: ['blaadje', 'blaadjes'], en: ['leaf', 'leaves'], countable: true },
   { aliases: ['snufje', 'snufjes', 'snuf', 'pinch', 'pinches'], nl: ['snufje', 'snufjes'], en: ['pinch', 'pinches'] },
-  { aliases: ['bosje', 'bosjes', 'bunch', 'bunches'], nl: ['bosje', 'bosjes'], en: ['bunch', 'bunches'], countable: true },
+  { aliases: ['bos', 'bossen', 'bosje', 'bosjes', 'bunch', 'bunches'], nl: ['bosje', 'bosjes'], en: ['bunch', 'bunches'], countable: true },
   { aliases: ['kopje', 'kopjes', 'cup', 'cups'], nl: ['kopje', 'kopjes'], en: ['cup', 'cups'] },
   { aliases: ['blik', 'blikje', 'blikjes', 'blikken', 'can', 'cans'], nl: ['blik', 'blikken'], en: ['can', 'cans'], countable: true },
   { aliases: ['plak', 'plakje', 'plakjes', 'plakken', 'slice', 'slices'], nl: ['plak', 'plakken'], en: ['slice', 'slices'], countable: true },

@@ -117,7 +117,7 @@ export const isIgnoredIngredient = (name: string): boolean => {
 
 // Units that appear in singular/plural/abbreviated forms and must merge: [forms..., singular, plural]
 const UNIT_GROUPS: string[][] = [
-  ['teentje', 'teentjes', 'clove', 'cloves', 'teentje', 'teentjes'],
+  ['teentje', 'teen', 'teentjes', 'clove', 'cloves', 'teentje', 'teentjes'],
   ['el', 'eetlepel', 'eetlepels', 'tbsp', 'tablespoon', 'tablespoons', 'el', 'el'],
   ['tl', 'theelepel', 'theelepels', 'tsp', 'teaspoon', 'teaspoons', 'tl', 'tl'],
   ['g', 'gr', 'gram', 'grams', 'g', 'g'],
@@ -128,7 +128,7 @@ const UNIT_GROUPS: string[][] = [
   ['takje', 'takjes', 'sprig', 'sprigs', 'takje', 'takjes'],
   ['blaadje', 'blaadjes', 'leaf', 'leaves', 'blaadje', 'blaadjes'],
   ['snufje', 'snufjes', 'snuf', 'pinch', 'pinches', 'snufje', 'snufjes'],
-  ['bosje', 'bosjes', 'bunch', 'bunches', 'bosje', 'bosjes'],
+  ['bosje', 'bos', 'bossen', 'bosjes', 'bunch', 'bunches', 'bosje', 'bosjes'],
   ['kopje', 'kopjes', 'cup', 'cups', 'kopje', 'kopjes'],
   ['blik', 'blikje', 'blikjes', 'can', 'cans', 'blik', 'blikken'],
   ['plak', 'plakje', 'plakjes', 'plakken', 'slice', 'slices', 'plak', 'plakken'],
