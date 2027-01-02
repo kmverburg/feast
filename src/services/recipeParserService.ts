@@ -228,6 +228,68 @@ export function parseRawTextToRecipe(text: string): Partial<Recipe> {
   };
 }
 
+// Headings that are never a part of a recipe (page furniture, or the list's own title)
+const NOT_A_PART = /^(?:ingredi[eë]nt(?:en|s)?|instructions?|bereiding(?:swijze)?|method|directions?|kookstand|cook mode|tips?|notes?|notities|opmerkingen|related.*|gerelateerd.*|equipment|benodigdheden|nutrition.*|voedingswaarden?)$/i;
+
+const normIng = (s: string) => decodeHtmlEntities(s.replace(/<[^>]*>/g, ' ')).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+// The JSON-LD list of a recipe has no headings, but the page does (WP Recipe Maker, Tasty Recipes, plain
+// "<p>Sauce:</p><ul>"). Find the page's list items that equal the ingredients, in order, and read the heading
+// that stands before each group. Returns the size of every group (and its title), or null when the page
+// doesn't clearly match the list, or has no parts: then the recipe stays one list.
+export function findIngredientGroups(html: string, ingredients: string[]): { title: string | null; count: number }[] | null {
+  if (ingredients.length < 2) return null;
+  const want = ingredients.map(normIng);
+  if (want.some(w => !w)) return null;
+
+  const lis: { start: number; end: number; text: string }[] = [];
+  const liRe = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = liRe.exec(html)) !== null) lis.push({ start: m.index, end: m.index + m[0].length, text: normIng(m[1]) });
+
+  // Possible headings: a short block with only text (and bold/italic) in it, outside any list item
+  const cands: { start: number; end: number; text: string }[] = [];
+  const hRe = /<(h[1-6]|p|div|strong|b|span|dt|legend)\b[^>]*>((?:[^<]|<\/?(?:strong|b|em|i|u|span)\b[^>]*>)*)<\/\1>/gi;
+  while ((m = hRe.exec(html)) !== null) {
+    const text = decodeHtmlEntities(m[2].replace(/<[^>]*>/g, '')).replace(/\s+/g, ' ').trim();
+    if (!text || text.length > 60) continue;
+    const start = m.index, end = start + m[0].length;
+    if (lis.some(l => start >= l.start && start < l.end)) continue;
+    if (cands.some(c => start >= c.start && end <= c.end)) continue;
+    cands.push({ start, end, text });
+  }
+
+  // A run of list items that is the full ingredient list, in order (the same ingredient may come twice)
+  for (let s = 0; s + want.length <= lis.length; s++) {
+    if (!want.every((w, k) => lis[s + k].text === w)) continue;
+    const between = (a: number, b: number) => cands.filter(c => c.start >= a && c.end <= b);
+    const groups: { title: string | null; count: number }[] = [];
+    // Heading before the first item: the closest one, ignoring the list's own title
+    const before = between(s > 0 ? lis[s - 1].end : 0, lis[s].start);
+    const first = before[before.length - 1];
+    let firstTitle: string | null = first ? first.text.replace(/\s*:$/, '').trim() : null;
+    if (firstTitle && NOT_A_PART.test(firstTitle)) firstTitle = null;
+    let cur = { title: firstTitle, count: 0 };
+    groups.push(cur);
+    for (let k = 0; k < want.length; k++) {
+      if (k > 0) {
+        const mid = between(lis[s + k - 1].end, lis[s + k].start);
+        if (mid.length > 1) return null; // unclear
+        if (mid.length === 1) {
+          const title = mid[0].text.replace(/\s*:$/, '').trim();
+          if (!title || NOT_A_PART.test(title)) return null;
+          cur = { title, count: 0 };
+          groups.push(cur);
+        }
+      }
+      cur.count++;
+    }
+    if (groups.length < 2) return null;
+    return groups;
+  }
+  return null;
+}
+
 // Extract Recipe JSON object from HTML string (finds Schema.org JSON-LD or Microdata)
 // Visible text of an HTML page: no scripts, styles or markup, one block per line.
 export function htmlToText(html: string): string {
@@ -398,6 +460,25 @@ export function parseHtmlContentToRecipe(htmlContent: string, sourceUrl?: string
             title: 'Ingredients',
             items: []
           };
+
+          // Parts that only the page shows (JSON-LD has no headings): only when the list has none itself
+          const hasOwnHeadings = rawIngredients.some(s => {
+            const c = decodeHtmlEntities(s);
+            return c.endsWith(':') || c.toLowerCase().startsWith('for the') || c.toLowerCase().startsWith('part');
+          });
+          const groups = hasOwnHeadings ? null : findIngredientGroups(htmlContent, rawIngredients.map(decodeHtmlEntities));
+          if (groups) {
+            let at = 0;
+            groups.forEach((g, gi) => {
+              ingredientSections.push({
+                id: gi === 0 ? 'sec-1' : `sec-${Math.random().toString(36).substr(2, 6)}`,
+                title: g.title || 'Ingredients',
+                items: rawIngredients.slice(at, at + g.count).map(s => parseIngredientLine(decodeHtmlEntities(s)))
+              });
+              at += g.count;
+            });
+            rawIngredients.length = 0;
+          }
 
           rawIngredients.forEach((ingStr) => {
             const cleanIng = decodeHtmlEntities(ingStr);
