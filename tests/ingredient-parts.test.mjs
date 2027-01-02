@@ -7,7 +7,7 @@ const fixture = (n) => readFileSync(`tests/fixtures/${n}.html`, 'utf8');
 const names = (s) => s.items.map(i => i.name);
 
 test('a heading before the second list of ingredients becomes its own part, repeated ingredient stays in both', () => {
-  const r = parseHtmlContentToRecipe(fixture('parts-plain'), 'https://example.test/x');
+  const r = parseHtmlContentToRecipe(fixture('parts-simple'), 'https://example.test/x');
   assert.equal(r.ingredientSections.length, 2);
   assert.equal(r.ingredientSections[0].title, 'Ingredients');
   assert.equal(r.ingredientSections[0].items.length, 4);
@@ -38,4 +38,18 @@ test('when the page does not match the list, the recipe stays one list', () => {
   const r = parseHtmlContentToRecipe(fixture('parts-mismatch'));
   assert.equal(r.ingredientSections.length, 1);
   assert.equal(r.ingredientSections[0].items.length, 4);
+});
+
+test('the real markup of leukerecepten.nl (quotes with ">" in attributes, far-away texts) gives two parts', () => {
+  const r = parseHtmlContentToRecipe(fixture('parts-plain'), 'https://www.leukerecepten.nl/recepten/bibimbap-koreaans-rijstgerecht/');
+  assert.deepEqual(r.ingredientSections.map(s => s.title), ['Ingredients', 'Saus']);
+  assert.deepEqual(r.ingredientSections.map(s => s.items.length), [9, 8]);
+});
+
+test('the same page as saved by a browser (buttons, ads, empty items) gives the same two parts', () => {
+  const r = parseHtmlContentToRecipe(fixture('parts-leuke-saved'), 'https://www.leukerecepten.nl/recepten/bibimbap-koreaans-rijstgerecht/');
+  assert.deepEqual(r.ingredientSections.map(s => s.title), ['Ingredients', 'Saus']);
+  assert.deepEqual(r.ingredientSections.map(s => s.items.length), [9, 8]);
+  const all = r.ingredientSections.flatMap(names).join(' ');
+  assert.ok(!/markeer|go-tan/i.test(all));
 });
